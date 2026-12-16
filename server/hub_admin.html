@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TokenBoard Hub Admin</title>
+  <style>
+    :root {
+      --bg: #0a0a0c;
+      --surface: #121216;
+      --surface-2: #19191f;
+      --border: #25252e;
+      --text: #f4f4f6;
+      --text-2: #a1a1aa;
+      --text-3: #71717a;
+      --accent: #6366f1;
+      --accent-soft: rgba(99, 102, 241, 0.16);
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 28px 20px 60px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+    .brand {
+      font-size: 21px; font-weight: 800; letter-spacing: -0.04em;
+      background: linear-gradient(105deg, #38bdf8 0%, #6366f1 40%, #a855f7 72%, #f472b6 100%);
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .sub { color: var(--text-3); font-size: 12px; margin-top: 2px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px 18px; margin-bottom: 14px;
+    }
+    .card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    h2 { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .stat { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 11px 13px; }
+    .stat-k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); font-weight: 650; }
+    .stat-v { font-size: 18px; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    input, select {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      border-radius: 7px; padding: 7px 10px; font-size: 12.5px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    button {
+      appearance: none; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      border-radius: 7px; padding: 6.5px 11px; font-size: 12px; font-weight: 550; cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover { background: #22222b; border-color: #363646; }
+    button.primary { background: var(--accent-soft); border-color: rgba(99,102,241,0.45); color: #c7d2fe; }
+    button.primary:hover { background: rgba(99,102,241,0.26); }
+    button.danger { border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+    button.danger:hover { background: rgba(239,68,68,0.16); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); font-weight: 650; }
+    tr:last-child td { border-bottom: none; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .dot { width: 6px; height: 6px; border-radius: 999px; display: inline-block; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+    .invite-box {
+      margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+      background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.35);
+    }
+    .invite-uri {
+      display: block; margin-top: 6px; padding: 7px 9px; border-radius: 6px;
+      background: var(--bg); border: 1px solid var(--border); word-break: break-all;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #a7f3d0;
+    }
+    .err { color: var(--red); font-size: 12px; margin-top: 8px; }
+    .muted { color: var(--text-3); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <div class="brand">TokenBoard Hub Admin</div>
+        <div class="sub" id="hubMeta">Tailscale Family Sync Hub</div>
+      </div>
+      <div class="row hidden" id="authedActions">
+        <button id="btnSelfSync">Sync Host Now</button>
+        <button id="btnRefresh">Refresh</button>
+        <button id="btnLogout">Lock</button>
+      </div>
+    </div>
+
+    <!-- Login Card -->
+    <div class="card" id="loginCard">
+      <div class="card-h"><h2>Authenticate with Hub Admin Token</h2></div>
+      <div class="row">
+        <input id="adminTokenInput" type="password" placeholder="Paste adminToken from hub_config.json" style="flex:1; min-width:260px" />
+        <button class="primary" id="btnLogin">Unlock Admin</button>
+      </div>
+      <div class="err" id="loginErr"></div>
+    </div>
+
+    <!-- Main Admin Console -->
+    <div id="adminConsole" class="hidden">
+      <div class="stats">
+        <div class="stat"><div class="stat-k">Hub Host</div><div class="stat-v" id="stHost">—</div></div>
+        <div class="stat"><div class="stat-k">Active Devices</div><div class="stat-v" id="stDevices">—</div></div>
+        <div class="stat"><div class="stat-k">Indexed Calls</div><div class="stat-v" id="stCalls">—</div></div>
+        <div class="stat"><div class="stat-k">Hub Seq</div><div class="stat-v" id="stSeq">—</div></div>
+      </div>
+
+      <!-- Generate Invite -->
+      <div class="card">
+        <div class="card-h"><h2>Family Invite Links</h2></div>
+        <div class="row">
+          <input id="invLabel" type="text" placeholder="Label (e.g. Family Windows PC)" style="flex:1; min-width:180px" />
+          <select id="invUses">
+            <option value="1">1 use</option>
+            <option value="5" selected>5 uses</option>
+            <option value="20">20 uses</option>
+            <option value="0">Unlimited uses</option>
+          </select>
+          <select id="invHours">
+            <option value="24" selected>Expires in 24h</option>
+            <option value="168">Expires in 7d</option>
+            <option value="0">Never expires</option>
+          </select>
+          <button class="primary" id="btnCreateInvite">Generate Invite String</button>
+        </div>
+
+        <div id="freshInviteBox" class="invite-box hidden">
+          <div class="row" style="justify-content:space-between">
+            <strong style="color:#6ee7b7">Invite ready — send this single string to your family member:</strong>
+            <button class="primary" id="btnCopyInvite">Copy Invite</button>
+          </div>
+          <code class="invite-uri" id="freshInviteUri"></code>
+        </div>
+
+        <div style="margin-top:12px; overflow-x:auto">
+          <table>
+            <thead>
+              <tr><th>Invite</th><th>Label</th><th>Usage</th><th>Expires</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody id="invitesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Devices Table -->
+      <div class="card">
+        <div class="card-h"><h2>Connected Devices</h2></div>
+        <div id="renameSelfBox" class="row hidden" style="margin-bottom:12px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border)">
+          <span class="muted" style="font-size:12px">Hub Host Display Name:</span>
+          <input id="renameSelfInput" type="text" placeholder="e.g. Home-Ubuntu" style="flex:1; min-width:180px; max-width:280px" />
+          <button type="button" class="primary" id="btnSaveRenameSelf">Save Name</button>
+          <button type="button" id="btnCancelRenameSelf">Cancel</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr><th>Device</th><th>OS</th><th>Status</th><th>Calls</th><th>Titles</th><th>Last Seen</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="devicesBody"></tbody>
+          </table>
+        </div>
+        <div class="err" id="actionErr"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = 'tb_hub_admin_token';
+    const $ = (id) => document.getElementById(id);
+    let adminToken = sessionStorage.getItem(TOKEN_KEY) || '';
+    let latestInviteUri = '';
+    let currentSelfName = '';
+    const deviceNameById = new Map();
+
+    function fmtNum(n) { return Number(n || 0).toLocaleString('en-US'); }
+    function fmtTime(ms) {
+      if (!ms) return '—';
+      const d = new Date(ms);
+      return d.toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    }
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { ...(opts.headers || {}), Authorization: 'Bearer ' + adminToken };
+      if (opts.body) headers['Content-Type'] = 'application/json';
+      const res = await fetch(path, { ...opts, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      return data;
+    }
+
+    async function loadOverview() {
+      $('actionErr').textContent = '';
+      const data = await api('/api/admin/overview');
+      $('hubMeta').textContent = `${data.hubName || 'Family Hub'} · ${data.hubId} · ${data.publicUrl}`;
+      currentSelfName = data.hubDevice || '';
+      $('stHost').textContent = currentSelfName || '—';
+      const activeCnt = (data.devices || []).filter((d) => d.status === 'active').length;
+      $('stDevices').textContent = `${activeCnt} / ${(data.devices || []).length}`;
+      $('stCalls').textContent = fmtNum(data.totalCalls);
+      $('stSeq').textContent = fmtNum(data.hubSeq);
+      $('btnSelfSync').classList.toggle('hidden', !data.selfCollectEnabled);
+
+      deviceNameById.clear();
+      const dRows = (data.devices || []).map((d) => {
+        deviceNameById.set(d.deviceId, d.deviceName || d.deviceId);
+        const isSelf = d.deviceId === data.selfDeviceId;
+        const dotColor =
+          d.status === 'active'
+            ? 'var(--green)'
+            : d.status === 'left' || d.status === 'pending'
+              ? 'var(--amber)'
+              : 'var(--red)';
+        const actions = isSelf
+          ? `<div class="row">
+               <span class="muted">Hub Host</span>
+               <button type="button" data-action="rename-self">Rename</button>
+             </div>`
+          : d.status === 'active'
+            ? `<div class="row">
+                 <button type="button" data-action="revoke-device" data-id="${esc(d.deviceId)}" data-purge="0">Disconnect</button>
+                 <button type="button" class="danger" data-action="revoke-device" data-id="${esc(d.deviceId)}" data-purge="1">Kick &amp; Purge</button>
+               </div>`
+            : `<button type="button" class="danger" data-action="revoke-device" data-id="${esc(d.deviceId)}" data-purge="1">Purge Data</button>`;
+        return `<tr>
+          <td><strong>${esc(d.deviceName)}</strong><div class="mono muted">${esc(d.deviceId)}</div></td>
+          <td>${esc(d.os || '—')}</td>
+          <td><span class="pill"><span class="dot" style="background:${dotColor}"></span>${esc(d.status)}</span></td>
+          <td class="mono">${fmtNum(d.calls)}</td>
+          <td>${d.shareTitles ? 'Shared' : 'Private'}</td>
+          <td class="mono muted">${fmtTime(d.lastSeenAt)}</td>
+          <td>${actions}</td>
+        </tr>`;
+      }).join('');
+      $('devicesBody').innerHTML = dRows || '<tr><td colspan="7" class="muted">No devices yet.</td></tr>';
+
+      const iRows = (data.invites || []).map((inv) => {
+        const expired = inv.expiresAt && Date.now() > inv.expiresAt;
+        const exhausted = inv.maxUses > 0 && inv.usedCount >= inv.maxUses;
+        const status = inv.revoked ? 'revoked' : expired ? 'expired' : exhausted ? 'used up' : 'active';
+        const dotColor = status === 'active' ? 'var(--green)' : 'var(--text-3)';
+        return `<tr>
+          <td class="mono">${esc(inv.preview)}</td>
+          <td>${esc(inv.label || '—')}</td>
+          <td class="mono">${inv.usedCount} / ${inv.maxUses === 0 ? '∞' : inv.maxUses}</td>
+          <td class="mono muted">${inv.expiresAt ? fmtTime(inv.expiresAt) : 'Never'}</td>
+          <td><span class="pill"><span class="dot" style="background:${dotColor}"></span>${status}</span></td>
+          <td>${status === 'active' ? `<button type="button" class="danger" data-action="revoke-invite" data-hash="${esc(inv.codeHash)}">Revoke</button>` : ''}</td>
+        </tr>`;
+      }).join('');
+      $('invitesBody').innerHTML = iRows || '<tr><td colspan="6" class="muted">No invites created yet.</td></tr>';
+    }
+
+    async function revokeDevice(deviceId, purge) {
+      const deviceName = deviceNameById.get(deviceId) || deviceId;
+      const msg = purge
+        ? `Kick "${deviceName}" AND permanently delete all its synced records from the Hub and family devices?`
+        : `Disconnect "${deviceName}" from the Hub? Its existing historical stats will stay preserved.`;
+      if (!confirm(msg)) return;
+      try {
+        await api(`/api/admin/devices/${encodeURIComponent(deviceId)}/revoke`, {
+          method: 'POST',
+          body: JSON.stringify({ purgeData: purge }),
+        });
+        await loadOverview();
+      } catch (e) {
+        $('actionErr').textContent = e.message;
+      }
+    }
+
+    async function revokeInvite(codeHash) {
+      try {
+        await api(`/api/admin/invites/${encodeURIComponent(codeHash)}`, { method: 'DELETE' });
+        await loadOverview();
+      } catch (e) {
+        $('actionErr').textContent = e.message;
+      }
+    }
+
+    async function saveRenameSelf() {
+      const nextName = $('renameSelfInput').value.trim();
+      if (!nextName) return;
+      $('btnSaveRenameSelf').disabled = true;
+      $('actionErr').textContent = '';
+      try {
+        await api('/api/admin/rename-self', {
+          method: 'POST',
+          body: JSON.stringify({ deviceName: nextName }),
+        });
+        $('renameSelfBox').classList.add('hidden');
+        await loadOverview();
+      } catch (e) {
+        $('actionErr').textContent = e.message;
+      } finally {
+        $('btnSaveRenameSelf').disabled = false;
+      }
+    }
+
+    $('devicesBody').addEventListener('click', (e) => {
+      const renBtn = e.target.closest('button[data-action="rename-self"]');
+      if (renBtn) {
+        $('renameSelfInput').value = currentSelfName;
+        $('renameSelfBox').classList.remove('hidden');
+        $('renameSelfInput').focus();
+        $('renameSelfInput').select();
+        return;
+      }
+      const btn = e.target.closest('button[data-action="revoke-device"]');
+      if (!btn) return;
+      void revokeDevice(btn.dataset.id || '', btn.dataset.purge === '1');
+    });
+
+    $('btnSaveRenameSelf').onclick = () => void saveRenameSelf();
+    $('btnCancelRenameSelf').onclick = () => {
+      $('renameSelfBox').classList.add('hidden');
+      $('actionErr').textContent = '';
+    };
+    $('renameSelfInput').onkeydown = (e) => {
+      if (e.key === 'Enter') void saveRenameSelf();
+      if (e.key === 'Escape') $('renameSelfBox').classList.add('hidden');
+    };
+
+    $('invitesBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="revoke-invite"]');
+      if (!btn) return;
+      void revokeInvite(btn.dataset.hash || '');
+    });
+
+    async function unlock(tok) {
+      adminToken = tok.trim();
+      $('loginErr').textContent = '';
+      try {
+        await loadOverview();
+        sessionStorage.setItem(TOKEN_KEY, adminToken);
+        $('loginCard').classList.add('hidden');
+        $('adminConsole').classList.remove('hidden');
+        $('authedActions').classList.remove('hidden');
+      } catch (e) {
+        adminToken = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+        $('loginErr').textContent = 'Authentication failed: ' + e.message;
+      }
+    }
+
+    $('btnLogin').onclick = () => unlock($('adminTokenInput').value);
+    $('adminTokenInput').onkeydown = (e) => { if (e.key === 'Enter') unlock($('adminTokenInput').value); };
+    $('btnLogout').onclick = () => {
+      adminToken = '';
+      sessionStorage.removeItem(TOKEN_KEY);
+      $('adminConsole').classList.add('hidden');
+      $('authedActions').classList.add('hidden');
+      $('loginCard').classList.remove('hidden');
+      $('adminTokenInput').value = '';
+    };
+    $('btnRefresh').onclick = () => loadOverview().catch((e) => { $('actionErr').textContent = e.message; });
+    $('btnSelfSync').onclick = async () => {
+      $('btnSelfSync').disabled = true;
+      try {
+        await api('/api/admin/self-sync', { method: 'POST', body: JSON.stringify({ forceFull: false }) });
+        await loadOverview();
+      } catch (e) {
+        $('actionErr').textContent = e.message;
+      } finally {
+        $('btnSelfSync').disabled = false;
+      }
+    };
+    $('btnCreateInvite').onclick = async () => {
+      try {
+        const res = await api('/api/admin/invites', {
+          method: 'POST',
+          body: JSON.stringify({
+            label: $('invLabel').value.trim(),
+            maxUses: Number($('invUses').value),
+            expiresInHours: Number($('invHours').value),
+          }),
+        });
+        latestInviteUri = res.inviteUri;
+        $('freshInviteUri').textContent = res.inviteUri;
+        $('freshInviteBox').classList.remove('hidden');
+        $('invLabel').value = '';
+        await loadOverview();
+      } catch (e) {
+        $('actionErr').textContent = e.message;
+      }
+    };
+    $('btnCopyInvite').onclick = async () => {
+      if (!latestInviteUri) return;
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(latestInviteUri);
+          copied = true;
+        }
+      } catch {}
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = latestInviteUri;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch {}
+      }
+      if (copied) {
+        $('btnCopyInvite').textContent = 'Copied!';
+        setTimeout(() => { $('btnCopyInvite').textContent = 'Copy Invite'; }, 1600);
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents($('freshInviteUri'));
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        $('btnCopyInvite').textContent = 'Selected — Press Ctrl/Cmd+C';
+        setTimeout(() => { $('btnCopyInvite').textContent = 'Copy Invite'; }, 3000);
+      }
+    };
+
+    if (adminToken) unlock(adminToken);
+  </script>
+</body>
+</html>

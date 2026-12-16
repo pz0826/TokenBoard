@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify-core:
+    name: Core, TypeScript & Hub v2 E2E Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npx tsc -p web/tsconfig.json --noEmit
+      - run: npm run build
+      - run: python3 -m py_compile server/hub.py server/remote_collect.py
+      - run: npm test
+
+  check-macos:
+    name: macOS Native Swift Build Check
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: bash macos/build-app.sh --no-bundle-node
+
+  check-windows:
+    name: Windows Tauri v2 & Core Check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: node tests/test_core.mjs
+      - run: node desktop/scripts/prepare-resources.mjs --allow-no-node
+      - run: cargo check --manifest-path desktop/src-tauri/Cargo.toml

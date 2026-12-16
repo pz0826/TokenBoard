@@ -1,0 +1,25 @@
+# Runtime data, credentials, and SQLite databases
+data/
+hub/hub-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Dependencies & build outputs
+node_modules/
+dist-web/
+dist-app/
+dist-win/
+tokenboard-hub-*.tar.gz
+macos/.build/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/
+desktop/src-tauri/gen/
+
+# OS & editor junk
+.DS_Store
+._*
+*.log
+.env
+.env.local

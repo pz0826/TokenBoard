@@ -1,0 +1,31 @@
+{
+  "name": "token-board",
+  "version": "1.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "node server/index.mjs",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build": "node web/build.mjs",
+    "build:app": "bash macos/build-app.sh",
+    "build:dmg": "bash macos/build-app.sh --dmg",
+    "install:app": "bash macos/build-app.sh && rm -rf /Applications/TokenBoard.app && ditto dist-app/TokenBoard.app /Applications/TokenBoard.app",
+    "prepare:desktop": "node desktop/scripts/prepare-resources.mjs",
+    "test": "node tests/test_core.mjs && python3 tests/test_hub_v2.py && node tests/test_hub_client_e2e.mjs",
+    "start": "node server/index.mjs",
+    "sync": "node server/cli-sync.mjs"
+  },
+  "dependencies": {
+    "echarts": "^5.6.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

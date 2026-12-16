@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TokenBoard</title>
+  <style>
+    :root {
+      --bg: #111116;
+      --card: rgba(255, 255, 255, 0.052);
+      --card-border: rgba(255, 255, 255, 0.09);
+      --pill-bg: rgba(255, 255, 255, 0.07);
+      --pill-active: rgba(255, 255, 255, 0.16);
+      --text: #f4f4f6;
+      --text-2: #a1a1aa;
+      --text-3: #71717a;
+      --accent: #6366f1;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; scrollbar-width: none; user-select: none; }
+    *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: radial-gradient(120% 80% at 20% 0%, rgba(99, 102, 241, 0.13), transparent 52%), var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+      font-size: 12px; line-height: 1.4; overflow: hidden;
+    }
+    .shell {
+      display: flex; flex-direction: column; height: 100%; width: 100%;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 12px; overflow: hidden;
+    }
+    .header {
+      padding: 12px 14px 8px;
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+    }
+    .brand {
+      font-size: 16px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1;
+      background: linear-gradient(105deg, #38bdf8 0%, #6366f1 42%, #a855f7 74%, #f472b6 100%);
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .meta-line {
+      margin-top: 3px; font-size: 10.5px; color: var(--text-3);
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .meta-host { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); }
+    .dot { width: 6px; height: 6px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+    .icon-btn {
+      appearance: none; border: none; background: transparent; color: var(--text-2);
+      width: 26px; height: 26px; border-radius: 7px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: background 0.12s, color 0.12s;
+    }
+    .icon-btn:hover { background: var(--pill-bg); color: var(--text); }
+    .spin { animation: spin 0.9s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    .controls {
+      padding: 0 14px 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .seg {
+      display: inline-flex; background: var(--pill-bg); border-radius: 8px; padding: 2px; gap: 2px;
+    }
+    .seg button {
+      appearance: none; border: none; background: transparent; color: var(--text-2);
+      font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 6px; cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+    .seg button.active { background: var(--pill-active); color: var(--text); }
+
+    .scroll-body {
+      flex: 1; overflow-y: auto; padding: 0 14px 10px;
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--card-border);
+      border-radius: 11px; padding: 10px 12px;
+    }
+    .card-k {
+      font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+      text-transform: uppercase; color: var(--text-3);
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .hero-main { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.15; margin-top: 2px; }
+    .hero-right { text-align: right; }
+    .hero-sub-val { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+    .cache-pill {
+      display: inline-block; margin-top: 3px; font-size: 10px; font-weight: 650;
+      padding: 1.5px 7px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); color: #34d399;
+    }
+    .hero-breakdown { margin-top: 7px; font-size: 11px; color: var(--text-2); }
+    .hero-foot {
+      margin-top: 5px; display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-3);
+    }
+
+    .tl-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .tl-readout { font-size: 10.5px; color: var(--text-2); font-weight: 550; }
+    .bars-wrap {
+      display: flex; align-items: flex-end; gap: 3px; height: 52px; padding-top: 2px;
+    }
+    .bar-col {
+      flex: 1; height: 100%; display: flex; align-items: flex-end;
+      background: rgba(255, 255, 255, 0.045); border-radius: 3.5px; overflow: hidden; cursor: pointer;
+    }
+    .bar-fill {
+      width: 100%; border-radius: 3.5px 3.5px 0 0; background: #3b82f6;
+      transition: height 140ms ease, background 120ms ease;
+    }
+    .bar-col.is-hi .bar-fill { background: #6366f1; }
+    .bar-col.is-hov .bar-fill { background: #60a5fa; }
+    .tl-ticks {
+      display: flex; justify-content: space-between; margin-top: 5px; font-size: 9.5px; color: var(--text-3);
+    }
+
+    .list-row { margin-top: 7px; }
+    .list-row:first-of-type { margin-top: 6px; }
+    .list-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+    .list-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .list-vals { display: inline-flex; align-items: baseline; gap: 6px; flex-shrink: 0; }
+    .list-vals .v1 { font-weight: 650; }
+    .list-vals .v2 { color: var(--text-3); font-size: 10.5px; }
+    .prog-track {
+      margin-top: 4px; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden;
+    }
+    .prog-fill { height: 100%; border-radius: 999px; }
+
+    .quota-block { margin-top: 7px; }
+    .quota-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; font-weight: 650; }
+    .plan-pill {
+      font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+      background: var(--pill-bg); color: var(--text-2);
+    }
+    .q-win { margin-top: 5px; }
+    .q-win-row { display: flex; justify-content: space-between; font-size: 10.5px; }
+    .q-reset { text-align: right; font-size: 9.5px; color: var(--text-3); margin-top: 2px; }
+
+    .sess-btn {
+      appearance: none; border: none; background: transparent; color: var(--text);
+      width: 100%; text-align: left; padding: 5px 6px; margin: 2px -6px 0;
+      border-radius: 7px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      transition: background 0.12s;
+    }
+    .sess-btn:hover { background: rgba(255, 255, 255, 0.07); }
+    .sess-title { font-size: 11.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sess-meta { font-size: 10px; color: var(--text-3); margin-top: 1px; }
+
+    .footer {
+      padding: 8px 14px 11px; border-top: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .open-btn {
+      appearance: none; border: none; width: 100%; padding: 8px 12px; border-radius: 8px;
+      background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff;
+      font-size: 12px; font-weight: 650; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: filter 0.12s;
+    }
+    .open-btn:hover { filter: brightness(1.1); }
+    .foot-bar {
+      display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-2);
+    }
+    .foot-bar label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .foot-bar input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+    .quit-btn {
+      appearance: none; border: none; background: transparent; color: var(--text-2);
+      font-size: 11px; font-weight: 600; cursor: pointer; padding: 2px 4px; border-radius: 5px;
+    }
+    .quit-btn:hover { color: var(--text); background: var(--pill-bg); }
+    .empty-msg { padding: 28px 12px; text-align: center; color: var(--text-3); font-size: 11.5px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <div>
+        <div class="brand">TokenBoard</div>
+        <div class="meta-line" id="metaLine">Loading…</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:2px">
+        <button type="button" class="icon-btn" id="btnSync" title="Sync now" aria-label="Sync now">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="seg" id="segPeriod">
+        <button type="button" data-p="today">Today</button>
+        <button type="button" data-p="week">7D</button>
+        <button type="button" data-p="month" class="active">30D</button>
+      </div>
+      <div class="seg" id="segMetric">
+        <button type="button" data-m="tokens" class="active">Tokens</button>
+        <button type="button" data-m="cost">Cost</button>
+      </div>
+    </div>
+
+    <div class="scroll-body" id="bodyContent">
+      <div class="empty-msg">Reading local TokenBoard snapshot…</div>
+    </div>
+
+    <div class="footer">
+      <button type="button" class="open-btn" id="btnOpen">
+        <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/></svg>
+        <span>Open Dashboard</span>
+      </button>
+      <div class="foot-bar">
+        <label><input type="checkbox" id="chkAutostart" /><span>Launch at login</span></label>
+        <button type="button" class="quit-btn" id="btnQuit">Quit</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tauriInvoke = window.__TAURI__?.core?.invoke;
+    const tauriListen = window.__TAURI__?.event?.listen;
+
+    let payload = null;
+    let period = 'month';
+    let metric = 'tokens';
+    let hoveredBarIdx = null;
+    let currentBars = [];
+    let syncing = false;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function fmtTok(n) {
+      const v = Number(n) || 0;
+      if (v >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+      if (v >= 1e6) return (v >= 100e6 ? (v / 1e6).toFixed(1) : (v / 1e6).toFixed(2)) + 'M';
+      if (v >= 1e3) return (v / 1e3).toFixed(v >= 100e3 ? 0 : 1) + 'K';
+      return String(Math.round(v));
+    }
+    function fmtUsd(n) {
+      const v = Number(n) || 0;
+      if (v >= 1000) return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (v >= 10) return '$' + v.toFixed(2);
+      if (v >= 0.01) return '$' + v.toFixed(2);
+      return '$0.00';
+    }
+    function fmtReset(ms) {
+      if (!ms) return '';
+      const diff = Math.max(0, ms - Date.now());
+      const mins = Math.floor(diff / 60000);
+      if (mins < 60) return `${mins}m`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `${hrs}h ${mins % 60}m`;
+      const days = Math.floor(hrs / 24);
+      return `${days}d ${hrs % 24}h`;
+    }
+    function seriesTint(key) {
+      const k = String(key || '').toLowerCase();
+      if (k.includes('codex') || k.includes('astra')) return '#7c3aed';
+      if (k.includes('antigravity') || k.includes('macbook')) return '#2563eb';
+      if (k.includes('deepseek') || k.includes('dsh')) return '#10b981';
+      if (k.includes('workstation') || k.includes('windows') || k.includes('pc')) return '#f97316';
+      const pal = ['#f97316', '#6366f1', '#14b8a6', '#ec4899', '#eab308'];
+      let h = 0;
+      for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0;
+      return pal[Math.abs(h) % pal.length];
+    }
+    function quotaColor(rem) {
+      if (rem >= 50) return '#10b981';
+      if (rem >= 20) return '#f59e0b';
+      return '#ef4444';
+    }
+
+    function renderMeta() {
+      const el = document.getElementById('metaLine');
+      if (!payload) { el.textContent = 'Local only'; return; }
+      const hosts = (payload.devicesStatus || []).map((d) =>
+        `<span class="meta-host"><span class="dot" style="background:${d.ok ? '#10b981' : '#f59e0b'}"></span>${esc(d.name)}</span>`
+      ).join('');
+      const tm = payload.lastSyncAt
+        ? new Date(payload.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+        : '';
+      el.innerHTML = [hosts, tm ? `<span>· ${esc(tm)}</span>` : ''].filter(Boolean).join(' ');
+    }
+
+    function render() {
+      renderMeta();
+      const root = document.getElementById('bodyContent');
+      if (!payload) {
+        root.innerHTML = '<div class="empty-msg">No synced data yet — click Open Dashboard or Sync to scan local logs.</div>';
+        return;
+      }
+      const stats = payload[period] || payload.month || payload.today;
+      const barsRaw = period === 'today' ? (payload.hourlyToday || []) : period === 'week' ? (payload.daily7 || []) : (payload.daily30 || payload.daily7 || []);
+      currentBars = barsRaw;
+      const maxBar = Math.max(1e-9, ...barsRaw.map((b) => (metric === 'tokens' ? b.tokens : b.costUsd) || 0));
+      const defaultIdx = Math.max(0, barsRaw.findIndex((b) => b.isCurrent || b.date === payload.todayDate));
+      const activeIdx = hoveredBarIdx !== null && barsRaw[hoveredBarIdx]
+        ? hoveredBarIdx
+        : (defaultIdx >= 0 ? defaultIdx : barsRaw.length - 1);
+      const activeBar = barsRaw[activeIdx];
+
+      const barsHtml = barsRaw.map((b, idx) => {
+        const v = (metric === 'tokens' ? b.tokens : b.costUsd) || 0;
+        const pct = v > 0 ? Math.max(8, Math.min(100, (v / maxBar) * 100)) : 0;
+        const cls = ['bar-col', (b.isCurrent || b.date === payload.todayDate) ? 'is-hi' : '', hoveredBarIdx === idx ? 'is-hov' : ''].filter(Boolean).join(' ');
+        return `<div class="${cls}" data-bar-idx="${idx}"><div class="bar-fill" style="height:${pct.toFixed(1)}%"></div></div>`;
+      }).join('');
+
+      const ticksHtml = period === 'week' && barsRaw.length === 7
+        ? barsRaw.map((b) => `<span style="flex:1;text-align:center">${esc(b.label || b.shortDate || '')}</span>`).join('')
+        : barsRaw.length > 0
+          ? [
+              barsRaw[0].shortDate || barsRaw[0].shortLabel || barsRaw[0].label || '',
+              barsRaw[Math.floor(barsRaw.length / 2)]?.shortDate || barsRaw[Math.floor(barsRaw.length / 2)]?.shortLabel || '',
+              period === 'today' ? '23:00' : 'Today',
+            ].map((t) => `<span>${esc(t)}</span>`).join('')
+          : '';
+
+      const quotas = (payload.quotas || []).filter((q) => q.status === 'connected' && (q.windows || []).length > 0);
+      const quotaHtml = quotas.length > 0 ? `
+        <div class="card">
+          <div class="card-k">Plan Quota</div>
+          ${quotas.map((q) => `
+            <div class="quota-block">
+              <div class="quota-hdr">
+                <span>${esc(q.label)}</span>
+                ${q.planLabel ? `<span class="plan-pill">${esc(q.planLabel)}</span>` : ''}
+              </div>
+              ${(q.windows || []).map((w) => {
+                const col = quotaColor(w.remainingPct);
+                const cd = fmtReset(w.resetsAtMs);
+                return `
+                  <div class="q-win tabular">
+                    <div class="q-win-row">
+                      <span style="color:var(--text-2)">${esc(w.label)}</span>
+                      <span style="color:${col};font-weight:650">${Math.round(w.remainingPct)}% left</span>
+                    </div>
+                    <div class="prog-track"><div class="prog-fill" style="width:${w.remainingPct <= 0 ? 0 : Math.max(3, Math.min(100, w.remainingPct))}%;background:${col}"></div></div>
+                    ${cd ? `<div class="q-reset">Resets in ${esc(cd)}</div>` : ''}
+                  </div>`;
+              }).join('')}
+            </div>`).join('')}
+        </div>` : '';
+
+      const tools = [...(stats.tools || [])].sort((a, b) => metric === 'tokens' ? b.tokens - a.tokens : b.costUsd - a.costUsd);
+      const toolsHtml = tools.length > 0 ? `
+        <div class="card">
+          <div class="card-k">By Tool</div>
+          ${tools.map((t) => {
+            const share = metric === 'tokens' ? t.shareTokensPct : t.shareCostPct;
+            const col = seriesTint(t.id || t.label);
+            return `
+              <div class="list-row tabular">
+                <div class="list-top">
+                  <span class="list-name"><span class="dot" style="background:${col}"></span>${esc(t.label)}</span>
+                  <span class="list-vals">
+                    <span class="v1">${metric === 'tokens' ? fmtTok(t.tokens) : fmtUsd(t.costUsd)}</span>
+                    <span class="v2">${metric === 'tokens' ? fmtUsd(t.costUsd) : fmtTok(t.tokens)}</span>
+                  </span>
+                </div>
+                <div class="prog-track"><div class="prog-fill" style="width:${Math.max(2, Math.min(100, share))}%;background:${col}"></div></div>
+              </div>`;
+          }).join('')}
+        </div>` : '';
+
+      const devices = [...(stats.devices || [])].sort((a, b) => metric === 'tokens' ? b.tokens - a.tokens : b.costUsd - a.costUsd);
+      const devicesHtml = devices.length > 0 ? `
+        <div class="card">
+          <div class="card-k">By Device</div>
+          ${devices.map((d) => {
+            const share = metric === 'tokens' ? d.shareTokensPct : d.shareCostPct;
+            const col = seriesTint(d.device);
+            return `
+              <div class="list-row tabular">
+                <div class="list-top">
+                  <span class="list-name"><span class="dot" style="background:${col}"></span>${esc(d.device)}</span>
+                  <span class="list-vals">
+                    <span class="v1">${metric === 'tokens' ? fmtTok(d.tokens) : fmtUsd(d.costUsd)}</span>
+                    <span class="v2">${metric === 'tokens' ? fmtUsd(d.costUsd) : fmtTok(d.tokens)}</span>
+                  </span>
+                </div>
+                <div class="prog-track"><div class="prog-fill" style="width:${Math.max(2, Math.min(100, share))}%;background:${col}"></div></div>
+              </div>`;
+          }).join('')}
+        </div>` : '';
+
+      const sessions = metric === 'tokens' ? (stats.sessionsByTokens || []) : (stats.sessionsByCost || []);
+      const sessionsHtml = sessions.length > 0 ? `
+        <div class="card">
+          <div class="card-k">Top Sessions</div>
+          ${sessions.slice(0, 5).map((s) => `
+            <button type="button" class="sess-btn tabular" data-sid="${esc(s.sessionId)}">
+              <div style="min-width:0;flex:1">
+                <div class="sess-title">${esc(s.title)}</div>
+                <div class="sess-meta">${esc(s.device)} · ${esc(s.toolLabel)}${s.project ? ' · ' + esc(s.project) : ''}</div>
+              </div>
+              <div style="text-align:right;flex-shrink:0">
+                <div style="font-size:11px;font-weight:650">${metric === 'tokens' ? fmtTok(s.tokens) : fmtUsd(s.costUsd)}</div>
+                <div style="font-size:10px;color:var(--text-3)">${metric === 'tokens' ? fmtUsd(s.costUsd) : fmtTok(s.tokens)}</div>
+              </div>
+            </button>`).join('')}
+        </div>` : '';
+
+      root.innerHTML = `
+        <div class="card tabular">
+          <div class="hero-top">
+            <div>
+              <div class="card-k">${metric === 'tokens' ? 'Total Tokens' : 'API Equivalent'}</div>
+              <div class="hero-main">${metric === 'tokens' ? fmtTok(stats.tokens) : fmtUsd(stats.costUsd)}</div>
+            </div>
+            <div class="hero-right">
+              <div class="hero-sub-val">${metric === 'tokens' ? fmtUsd(stats.costUsd) : fmtTok(stats.tokens)}</div>
+              <span class="cache-pill">Cache ${(stats.cacheHitPct || 0).toFixed(1)}%</span>
+            </div>
+          </div>
+          <div class="hero-breakdown">in ${fmtTok(stats.inputTokens)} (${fmtTok(stats.cacheRead)} cached) · out ${fmtTok(stats.outputTokens)}</div>
+          <div class="hero-foot">
+            <span>${Number(stats.calls || 0).toLocaleString('en-US')} calls · ${Number(stats.sessions || 0).toLocaleString('en-US')} sessions</span>
+            <span>Saved ${fmtUsd(stats.cacheSavedUsd)}</span>
+          </div>
+        </div>
+
+        <div class="card tabular">
+          <div class="tl-head">
+            <span class="card-k">Timeline</span>
+            <span class="tl-readout" id="tlReadout">${activeBar ? `${esc(activeBar.shortDate || activeBar.shortLabel || '')} · ${fmtTok(activeBar.tokens)} · ${fmtUsd(activeBar.costUsd)}` : ''}</span>
+          </div>
+          <div class="bars-wrap" id="barsWrap">${barsHtml}</div>
+          <div class="tl-ticks">${ticksHtml}</div>
+        </div>
+
+        ${quotaHtml}
+        ${toolsHtml}
+        ${devicesHtml}
+        ${sessionsHtml}
+      `;
+    }
+
+    async function loadState() {
+      if (window.__DEMO_SNAPSHOT__) {
+        payload = window.__DEMO_SNAPSHOT__;
+        render();
+        return;
+      }
+      if (!tauriInvoke) return;
+      try {
+        const res = await tauriInvoke('popover_get_state');
+        if (res?.snapshotJson) {
+          const parsed = JSON.parse(res.snapshotJson);
+          payload = parsed?.payload || parsed;
+        }
+        document.getElementById('chkAutostart').checked = Boolean(res?.autostart);
+      } catch {}
+      render();
+    }
+
+    document.getElementById('segPeriod').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-p]');
+      if (!btn) return;
+      period = btn.dataset.p;
+      hoveredBarIdx = null;
+      document.querySelectorAll('#segPeriod button').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+
+    document.getElementById('segMetric').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-m]');
+      if (!btn) return;
+      metric = btn.dataset.m;
+      document.querySelectorAll('#segMetric button').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+
+    function updateTimelineHover() {
+      const readout = document.getElementById('tlReadout');
+      const wrap = document.getElementById('barsWrap');
+      if (!readout || !wrap || !currentBars.length) return;
+      const defaultIdx = Math.max(0, currentBars.findIndex((b) => b.isCurrent || b.date === payload?.todayDate));
+      const activeIdx = hoveredBarIdx !== null && currentBars[hoveredBarIdx]
+        ? hoveredBarIdx
+        : (defaultIdx >= 0 ? defaultIdx : currentBars.length - 1);
+      const activeBar = currentBars[activeIdx];
+      readout.textContent = activeBar
+        ? `${activeBar.shortDate || activeBar.shortLabel || ''} · ${fmtTok(activeBar.tokens)} · ${fmtUsd(activeBar.costUsd)}`
+        : '';
+      wrap.querySelectorAll('[data-bar-idx]').forEach((el) => {
+        el.classList.toggle('is-hov', hoveredBarIdx !== null && Number(el.dataset.barIdx) === hoveredBarIdx);
+      });
+    }
+
+    document.getElementById('bodyContent').addEventListener('mousemove', (e) => {
+      const bar = e.target.closest('[data-bar-idx]');
+      const next = bar ? Number(bar.dataset.barIdx) : null;
+      if (next !== hoveredBarIdx) {
+        hoveredBarIdx = next;
+        updateTimelineHover();
+      }
+    });
+    document.getElementById('bodyContent').addEventListener('mouseleave', () => {
+      if (hoveredBarIdx !== null) {
+        hoveredBarIdx = null;
+        updateTimelineHover();
+      }
+    });
+    document.getElementById('bodyContent').addEventListener('click', (e) => {
+      const sbtn = e.target.closest('button[data-sid]');
+      if (!sbtn || !tauriInvoke) return;
+      void tauriInvoke('popover_open_dashboard', { hash: 'sessions', sessionId: sbtn.dataset.sid });
+    });
+
+    document.getElementById('btnOpen').onclick = () => tauriInvoke?.('popover_open_dashboard', { hash: 'overview', sessionId: null });
+    document.getElementById('btnSync').onclick = () => {
+      if (syncing || !tauriInvoke) return;
+      syncing = true;
+      document.querySelector('#btnSync svg')?.classList.add('spin');
+      void tauriInvoke('popover_sync_now');
+      setTimeout(() => { syncing = false; document.querySelector('#btnSync svg')?.classList.remove('spin'); }, 15000);
+    };
+    document.getElementById('chkAutostart').onchange = async () => {
+      if (!tauriInvoke) return;
+      const next = await tauriInvoke('popover_toggle_autostart');
+      document.getElementById('chkAutostart').checked = Boolean(next);
+    };
+    document.getElementById('btnQuit').onclick = () => tauriInvoke?.('popover_quit');
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') tauriInvoke?.('popover_close');
+    });
+
+    if (tauriListen) {
+      tauriListen('popover-refresh', () => {
+        syncing = false;
+        document.querySelector('#btnSync svg')?.classList.remove('spin');
+        void loadState();
+      });
+    }
+
+    void loadState();
+  </script>
+</body>
+</html>

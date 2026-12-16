@@ -1,0 +1,19 @@
+# Keep Docker Hub build context minimal and never ship local user data
+.git/
+data/
+hub/hub-data/
+node_modules/
+dist-web/
+dist-app/
+macos/
+desktop/
+web/
+tests/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+.DS_Store
+.env
+.env.*

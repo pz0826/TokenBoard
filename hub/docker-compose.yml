@@ -1,0 +1,24 @@
+services:
+  tokenboard-hub:
+    build:
+      context: ..
+      dockerfile: hub/Dockerfile
+    container_name: tokenboard-hub
+    restart: unless-stopped
+    # Strictly bind to your private Tailscale IPv4 address (NEVER 0.0.0.0 on a public VPS!)
+    ports:
+      - "${TAILSCALE_IP:?Set TAILSCALE_IP (run `tailscale ip -4`)}:4850:4850"
+    environment:
+      HUB_BIND_HOST: "0.0.0.0"
+      HUB_PORT: "4850"
+      HUB_PUBLIC_URL: "http://${TAILSCALE_IP}:4850"
+      HUB_NAME: "${HUB_NAME:-Family Hub}"
+      HUB_DEVICE_NAME: "${HUB_DEVICE_NAME:-hub-server}"
+      # Set to true only if you also mount ~/.codex / ~/.gemini / ~/.dsh read-only below
+      HUB_SELF_COLLECT: "${HUB_SELF_COLLECT:-false}"
+    volumes:
+      - ./hub-data:/data
+      # Optional: mount host AI log folders read-only if HUB_SELF_COLLECT=true
+      # - ${HOME}/.codex:/root/.codex:ro
+      # - ${HOME}/.gemini:/root/.gemini:ro
+      # - ${HOME}/.dsh:/root/.dsh:ro

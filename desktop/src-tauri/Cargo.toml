@@ -1,0 +1,23 @@
+[package]
+name = "tokenboard-desktop"
+version = "1.5.0"
+description = "TokenBoard — Lightweight multi-device AI token & API cost tracker"
+authors = ["TokenBoard Contributors"]
+edition = "2021"
+
+[lib]
+name = "tokenboard_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+url = "2"
