@@ -13,6 +13,7 @@ import {
   type MetaResponse,
   type Metric,
   type Period,
+  type SyncOutcome,
 } from './api';
 import { SettingsProvider, useSettings } from './settings';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -237,13 +238,24 @@ const AppContent: React.FC = () => {
       });
   }, [activeTab, device, tool, syncNonce]);
 
-  const handleSync = async (opts?: { force?: boolean; refreshPricing?: boolean }) => {
+  const handleSync = async (opts?: { force?: boolean; refreshPricing?: boolean }): Promise<SyncOutcome> => {
     setSyncing(true);
     try {
-      await triggerSync(opts);
+      const res = await triggerSync(opts);
       setSyncNonce((n) => n + 1);
+      if (res?.skipped) return { ok: false, skipped: true };
+      if (res?.hub && res.hub.ok === false) {
+        return { ok: false, hubError: res.hub.error || 'Hub sync failed' };
+      }
+      const failedDevice = Object.values(res?.devices || {}).find((d) => d && d.ok === false);
+      if (failedDevice) {
+        return { ok: false, error: failedDevice.error || 'Local sync failed' };
+      }
+      return { ok: true };
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      return { ok: false, error: msg };
     } finally {
       setSyncing(false);
     }
@@ -349,7 +361,7 @@ const AppContent: React.FC = () => {
                 dark={dark}
                 syncing={syncing}
                 onToggleTheme={() => setDark((d) => !d)}
-                onSync={(opts) => void handleSync(opts)}
+                onSync={(opts) => handleSync(opts)}
                 onOpenPricing={() => {
                   setHighlightModel(null);
                   setPricingOpen(true);

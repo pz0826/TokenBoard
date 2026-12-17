@@ -97,7 +97,7 @@ export interface MetaResponse {
     } | null;
     devices: Record<
       string,
-      { ok: boolean; source?: string; newOrUpdatedCalls?: number; scannedFiles?: number; error?: string }
+      { ok: boolean; source?: string; os?: string; newOrUpdatedCalls?: number; scannedFiles?: number; error?: string }
     >;
   } | null;
 }
@@ -459,7 +459,21 @@ export async function fetchSessionDetail(sessionId: string): Promise<SessionDeta
   return res.json();
 }
 
-export async function triggerSync(opts?: { force?: boolean; refreshPricing?: boolean }): Promise<unknown> {
+export interface SyncApiResponse {
+  skipped?: boolean;
+  reason?: string;
+  devices?: Record<string, { ok?: boolean; error?: string }>;
+  hub?: { ok?: boolean; error?: string } | null;
+}
+
+export interface SyncOutcome {
+  ok: boolean;
+  skipped?: boolean;
+  hubError?: string;
+  error?: string;
+}
+
+export async function triggerSync(opts?: { force?: boolean; refreshPricing?: boolean }): Promise<SyncApiResponse> {
   const qs = new URLSearchParams();
   if (opts?.force) qs.set('force', '1');
   if (opts?.refreshPricing) qs.set('refreshPricing', '1');

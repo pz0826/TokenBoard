@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Zap,
   Palette,
@@ -33,6 +33,7 @@ import {
   type Metric,
   type Period,
   type QuotaSnapshot,
+  type SyncOutcome,
 } from '../api';
 import { useSettings } from '../settings';
 import { HoverButton } from '../hooks/useHoverTrigger';
@@ -55,7 +56,7 @@ interface SettingsViewProps {
   dark: boolean;
   syncing: boolean;
   onToggleTheme: () => void;
-  onSync: (opts?: { force?: boolean; refreshPricing?: boolean }) => void;
+  onSync: (opts?: { force?: boolean; refreshPricing?: boolean }) => Promise<SyncOutcome> | void;
   onOpenPricing: () => void;
   onApplyDefaultPeriod: (p: Period) => void;
   onApplyDefaultMetric: (m: Metric) => void;
@@ -140,6 +141,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectOfflineErr, setDisconnectOfflineErr] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const cfgOpSeqRef = useRef(0);
 
   // Quota state
   const [quotaData, setQuotaData] = useState<QuotaSnapshot | null>(meta?.quotas || null);
@@ -165,6 +167,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [meta?.config?.hubStatus]);
 
   const handleSaveDeviceAndPrivacy = async () => {
+    const seq = ++cfgOpSeqRef.current;
     setSavingCfg(true);
     setCfgNotice(null);
     setCfgErr(null);
@@ -173,12 +176,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         deviceName: deviceName.trim() || cfg?.hostname || 'My-Device',
         hub: { shareTitles },
       });
+      if (cfgOpSeqRef.current !== seq) return;
       setCfg(res.config);
       setDeviceName(res.config.deviceName);
       setShareTitles(res.config.hub.shareTitles);
       setCfgNotice('Saved — syncing…');
-      onSync();
+      const syncRes = await onSync();
+      if (cfgOpSeqRef.current !== seq) return;
+      if (!syncRes || syncRes.ok) {
+        setCfgNotice('Saved & synced');
+      } else if (syncRes.skipped) {
+        setCfgNotice('Saved — background sync already in progress');
+      } else {
+        setCfgNotice(null);
+        setCfgErr(syncRes.hubError ? `Saved locally — Hub sync failed: ${syncRes.hubError}` : (syncRes.error || 'Sync failed'));
+      }
     } catch (e) {
+      if (cfgOpSeqRef.current !== seq) return;
       setCfgErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSavingCfg(false);
@@ -187,6 +201,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleJoinHub = async () => {
     if (!inviteString.trim()) return;
+    const seq = ++cfgOpSeqRef.current;
     setJoiningHub(true);
     setCfgNotice(null);
     setCfgErr(null);
@@ -197,15 +212,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         deviceName: deviceName.trim() || undefined,
         shareTitles,
       });
+      if (cfgOpSeqRef.current !== seq) return;
       setCfg(res.config);
       setDeviceName(res.config.deviceName);
       setShareTitles(res.config.hub.shareTitles);
       setInviteString('');
       setConfirmDisconnect(false);
       setDisconnectOfflineErr(null);
-      setCfgNotice(`Joined ${res.hubName || 'Family Hub'} — uploading local history & syncing…`);
-      onSync();
+      const hubLabel = res.hubName || 'Family Hub';
+      setCfgNotice(`Joined ${hubLabel} — uploading local history & syncing…`);
+      const syncRes = await onSync();
+      if (cfgOpSeqRef.current !== seq) return;
+      if (!syncRes || syncRes.ok) {
+        setCfgNotice(`Joined ${hubLabel} & synced`);
+      } else if (syncRes.skipped) {
+        setCfgNotice(`Joined ${hubLabel} — sync already in progress`);
+      } else {
+        setCfgNotice(null);
+        setCfgErr(syncRes.hubError ? `Joined ${hubLabel}, but Hub sync failed: ${syncRes.hubError}` : (syncRes.error || 'Sync failed'));
+      }
     } catch (e) {
+      if (cfgOpSeqRef.current !== seq) return;
       setCfgErr(e instanceof Error ? e.message : String(e));
     } finally {
       setJoiningHub(false);
@@ -213,6 +240,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDisconnectHub = async (forceLocalOnly = false) => {
+    const seq = ++cfgOpSeqRef.current;
     setDisconnecting(true);
     setCfgNotice(null);
     setCfgErr(null);
@@ -220,6 +248,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setHubTest(null);
     try {
       const res = await disconnectHubApi({ purgeHubData, purgeLocalRemoteData, forceLocalOnly });
+      if (cfgOpSeqRef.current !== seq) return;
       if (!res.ok && res.hubOffline) {
         setDisconnectOfflineErr(res.error || 'Hub is unreachable; Hub history was not deleted yet.');
         return;
@@ -1166,7 +1195,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <span className="status-dot" style={{ background: info.ok ? '#10b981' : '#ef4444' }} />
                         <span style={{ fontWeight: 550 }}>{name}</span>
                         {info.source === 'hub' ? (
-                          <span style={{ color: 'var(--text-3)', fontSize: 11 }}>Hub</span>
+                          <span style={{ color: 'var(--text-3)', fontSize: 11 }}>
+                            via Hub{info.os ? ` · ${info.os}` : ''}
+                          </span>
                         ) : (info.scannedFiles ?? 0) > 0 ? (
                           <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{info.scannedFiles} files</span>
                         ) : null}

@@ -41,10 +41,13 @@ final class TokenBoardStore: ObservableObject {
     private var idleShutdownTimer: Timer?
 
     private var syncWorkerProcess: Process?
-    private var menubarPollTimer: Timer?
-    private var backgroundSyncTimer: Timer?
+    private var menubarPollTimer: DispatchSourceTimer?
+    private var backgroundSyncTimer: DispatchSourceTimer?
+    private var backgroundActivity: NSObjectProtocol?
     private var isPowerPaused: Bool = false
+    private var powerStateEpoch: UInt64 = 0
     private var lastWakeSyncAt: Date = .distantPast
+    private var lastCompletedSyncAt: Date = .distantPast
 
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
@@ -179,28 +182,57 @@ final class TokenBoardStore: ObservableObject {
         stopTimers()
         guard !isPowerPaused else { return }
 
-        let poll = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true) { [weak self] _ in
+        // Prevent macOS App Nap from suspending periodic 5-min sync timers while no window is visible
+        // (still allows normal idle system sleep; released immediately on screen sleep/lock!)
+        if backgroundActivity == nil {
+            backgroundActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Periodic TokenBoard 5-minute background sync and menu bar refresh"
+            )
+        }
+
+        let poll = DispatchSource.makeTimerSource(queue: .main)
+        poll.schedule(deadline: .now() + 60.0, repeating: 60.0, leeway: .seconds(5))
+        poll.setEventHandler { [weak self] in
             Task { @MainActor in
                 await self?.refreshMenubarFromSQLite(allowRolloverWorker: true)
             }
         }
-        poll.tolerance = 10.0
+        poll.resume()
         menubarPollTimer = poll
 
-        let sync = Timer.scheduledTimer(withTimeInterval: 300.0, repeats: true) { [weak self] _ in
+        let sync = DispatchSource.makeTimerSource(queue: .main)
+        sync.schedule(deadline: .now() + 300.0, repeating: 300.0, leeway: .seconds(10))
+        sync.setEventHandler { [weak self] in
             Task { @MainActor in
                 await self?.triggerSyncNow()
             }
         }
-        sync.tolerance = 30.0
+        sync.resume()
         backgroundSyncTimer = sync
     }
 
     private func stopTimers() {
-        menubarPollTimer?.invalidate()
+        menubarPollTimer?.cancel()
         menubarPollTimer = nil
-        backgroundSyncTimer?.invalidate()
+        backgroundSyncTimer?.cancel()
         backgroundSyncTimer = nil
+        if let act = backgroundActivity {
+            ProcessInfo.processInfo.endActivity(act)
+            backgroundActivity = nil
+        }
+    }
+
+    private func ensureTimersAlive(triggerIfStale: Bool) {
+        if isPowerPaused || menubarPollTimer == nil || backgroundSyncTimer == nil {
+            isPowerPaused = false
+            startTimers()
+        }
+        if triggerIfStale && !syncing && Date().timeIntervalSince(lastCompletedSyncAt) > 300.0 {
+            Task { @MainActor in
+                await self.triggerSyncNow()
+            }
+        }
     }
 
     // MARK: - macOS Sleep / Screen Lock Power Saving
@@ -261,6 +293,7 @@ final class TokenBoardStore: ObservableObject {
 
     private func handlePowerPause() {
         isPowerPaused = true
+        powerStateEpoch &+= 1
         stopTimers()
     }
 
@@ -281,7 +314,17 @@ final class TokenBoardStore: ObservableObject {
     // MARK: - Direct SQLite Menubar Reader (Tier 2 — Zero Persistent Node!)
 
     func refreshMenubar() async {
+        // User actively opened the menu bar, so screen is awake: self-heal any paused timers first
+        ensureTimersAlive(triggerIfStale: false)
+        let epoch = powerStateEpoch
         await refreshMenubarFromSQLite(allowRolloverWorker: true)
+        // Preserve any screen-lock / sleep pause that occurred while awaiting SQLite/rollover
+        guard powerStateEpoch == epoch, !isPowerPaused else { return }
+        if !syncing && Date().timeIntervalSince(lastCompletedSyncAt) > 300.0 {
+            Task { @MainActor in
+                await self.triggerSyncNow()
+            }
+        }
     }
 
     private func refreshMenubarFromSQLite(allowRolloverWorker: Bool) async {
@@ -320,6 +363,12 @@ final class TokenBoardStore: ObservableObject {
     }
 
     private func applyMenubarPayload(_ decoded: MenubarPayload, dataRev: Int, generatedAt: Double = 0) {
+        if let syncMs = decoded.lastSyncAt, syncMs > 0 {
+            let syncDate = Date(timeIntervalSince1970: syncMs / 1000.0)
+            if syncDate > lastCompletedSyncAt {
+                lastCompletedSyncAt = syncDate
+            }
+        }
         let curHour = Calendar.current.component(.hour, from: Date())
         let sig = "\(decoded.todayDate):\(curHour):\(dataRev):\(decoded.lastSyncAt ?? 0):\(Int64(generatedAt))"
         if sig != lastSnapshotSignature || payload == nil {
@@ -358,8 +407,33 @@ final class TokenBoardStore: ObservableObject {
         let ok = await runShortLivedWorker(arguments: [], timeoutSeconds: 60)
         if ok {
             lastError = nil
+            lastCompletedSyncAt = Date()
             await refreshMenubarFromSQLite(allowRolloverWorker: false)
             onDataSynced?()
+        }
+    }
+
+    private func appendWorkerLog(_ message: String) {
+        let logDir = NSHomeDirectory() + "/Library/Logs/TokenBoard"
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: logDir, withIntermediateDirectories: true)
+        let logPath = logDir + "/worker.log"
+        if let attrs = try? fm.attributesOfItem(atPath: logPath),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 2 * 1024 * 1024 {
+            let oldPath = logDir + "/worker.log.old"
+            try? fm.removeItem(atPath: oldPath)
+            try? fm.moveItem(atPath: logPath, toPath: oldPath)
+        }
+        if !fm.fileExists(atPath: logPath) {
+            fm.createFile(atPath: logPath, contents: nil)
+        }
+        guard let fh = FileHandle(forWritingAtPath: logPath) else { return }
+        defer { try? fh.close() }
+        let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
+        if let data = line.data(using: .utf8) {
+            _ = try? fh.seekToEnd()
+            try? fh.write(contentsOf: data)
         }
     }
 
@@ -430,6 +504,7 @@ final class TokenBoardStore: ObservableObject {
             } else {
                 lastError = "Sync worker exited with code \(exitCode)"
             }
+            appendWorkerLog("[sync-worker] \(lastError ?? "failed")")
             return false
         }
         return true
@@ -513,6 +588,7 @@ final class TokenBoardStore: ObservableObject {
     @discardableResult
     func ensureServerRunning() async -> Bool {
         cancelDashboardServerIdleShutdown()
+        ensureTimersAlive(triggerIfStale: false)
         if let existing = startupTask {
             await existing.value
             return serverReady
