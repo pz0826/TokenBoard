@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { getDb, localDateStr } from './db.mjs';
+import { bumpDataRev, getDataRev, getDb, localDateStr } from './db.mjs';
 
 const LITELLM_URL =
   'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
@@ -23,6 +23,10 @@ const BUILTIN_PRICES = {
   },
   'gemini-4-hydrogen': {
     input: 0.5e-6, output: 3e-6, cacheRead: 0.025e-6, cacheWrite: 0, cacheWriteExplicit: false,
+  },
+  'gemini-4-helium': {
+    input: 1.5e-6, output: 7.5e-6, cacheRead: 0.075e-6, cacheWrite: 0, cacheWriteExplicit: false,
+    priorityMultiplier: 1.8, flexMultiplier: 0.5,
   },
   'gemini-3.1-pro-preview': {
     input: 2e-6, output: 12e-6, cacheRead: 0.2e-6, cacheWrite: 0, cacheWriteExplicit: false,
@@ -224,7 +228,34 @@ function extractTierFromLitellm(entry) {
   return undefined;
 }
 
-function parseLitellmCatalog(rawObj) {
+function resolveLitellmEntry(rawObj, rawKey, lowerIndex) {
+  let curKey = rawKey;
+  let cur = rawObj[curKey];
+  const seen = new Set([curKey.toLowerCase()]);
+  let overrides = null;
+
+  for (let depth = 0; depth < 6; depth++) {
+    if (!cur || typeof cur !== 'object') return null;
+    if (typeof cur.alias_of !== 'string' || !cur.alias_of.trim()) {
+      return overrides ? { ...cur, ...overrides } : cur;
+    }
+    const { alias_of: targetRaw, ...rest } = cur;
+    if (Object.keys(rest).length > 0) {
+      overrides = overrides ? { ...rest, ...overrides } : rest;
+    }
+    const target = targetRaw.trim();
+    const nextKey = Object.prototype.hasOwnProperty.call(rawObj, target)
+      ? target
+      : lowerIndex.get(target.toLowerCase());
+    if (!nextKey || seen.has(nextKey.toLowerCase())) return null;
+    seen.add(nextKey.toLowerCase());
+    curKey = nextKey;
+    cur = rawObj[curKey];
+  }
+  return null;
+}
+
+export function parseLitellmCatalog(rawObj) {
   const map = {};
   // Prioritize direct maker prefixes over resellers
   const priority = (key) => {
@@ -236,8 +267,14 @@ function parseLitellmCatalog(rawObj) {
   };
 
   const keys = Object.keys(rawObj).sort((a, b) => priority(a) - priority(b));
+  const lowerIndex = new Map();
+  for (const k of keys) {
+    const lk = k.toLowerCase();
+    if (!lowerIndex.has(lk)) lowerIndex.set(lk, k);
+  }
+
   for (const rawKey of keys) {
-    const entry = rawObj[rawKey];
+    const entry = resolveLitellmEntry(rawObj, rawKey, lowerIndex);
     if (!entry || typeof entry !== 'object') continue;
     const input = Number(entry.input_cost_per_token);
     const output = Number(entry.output_cost_per_token);
@@ -549,6 +586,21 @@ export function lookupPrice(model, priceMap = activeSnapshot?.map) {
   return null;
 }
 
+function unpricedRateSummary(serviceTier) {
+  if (serviceTier === 'priority' || serviceTier === 'fast') return 'unpriced · Fast';
+  if (serviceTier === 'ultrafast') return 'unpriced · Ultrafast';
+  if (serviceTier === 'flex') return 'unpriced · Flex';
+  return 'unpriced';
+}
+
+function serviceTierFromUnpricedSummary(summary) {
+  const s = String(summary || '');
+  if (s.includes('Ultrafast')) return 'ultrafast';
+  if (s.includes('Fast')) return 'priority';
+  if (s.includes('Flex')) return 'flex';
+  return 'standard';
+}
+
 export function calculateCallCost({ model, inputUncached, cacheRead, cacheWrite, outputVisible, reasoning, serviceTier = 'standard' }) {
   const found = lookupPrice(model);
   if (!found) {
@@ -557,7 +609,7 @@ export function calculateCallCost({ model, inputUncached, cacheRead, cacheWrite,
       cacheSavedUsd: 0,
       unpriced: true,
       pricingDate: activeSnapshot?.effectiveDate || localDateStr(Date.now()),
-      rateSummary: 'unpriced',
+      rateSummary: unpricedRateSummary(serviceTier),
     };
   }
   const { rate } = found;
@@ -602,6 +654,75 @@ export function calculateCallCost({ model, inputUncached, cacheRead, cacheWrite,
     pricingDate: activeSnapshot?.effectiveDate || localDateStr(Date.now()),
     rateSummary,
   };
+}
+
+/**
+ * Re-prices ONLY previously unpriced (`unpriced = 1`) calls whose model now resolves to a valid rate.
+ * Strictly preserves already-priced (`unpriced = 0`) historical rows!
+ */
+export function backfillUnpricedCalls(db, { deviceId = '' } = {}) {
+  if (!hasPricingLoaded()) return 0;
+  const rows = deviceId
+    ? db
+        .prepare(
+          `SELECT id, model, rate_summary, input_uncached, cache_read, cache_write, output_visible, reasoning
+           FROM calls WHERE unpriced = 1 AND model != 'unknown' AND (device_id = ? OR device_id = '')`
+        )
+        .all(deviceId)
+    : db
+        .prepare(
+          `SELECT id, model, rate_summary, input_uncached, cache_read, cache_write, output_visible, reasoning
+           FROM calls WHERE unpriced = 1 AND model != 'unknown'`
+        )
+        .all();
+
+  if (!rows.length) return 0;
+
+  const updates = [];
+  for (const r of rows) {
+    const priced = calculateCallCost({
+      model: r.model,
+      inputUncached: r.input_uncached,
+      cacheRead: r.cache_read,
+      cacheWrite: r.cache_write,
+      outputVisible: r.output_visible,
+      reasoning: r.reasoning,
+      serviceTier: serviceTierFromUnpricedSummary(r.rate_summary),
+    });
+    if (!priced.unpriced) {
+      updates.push({ id: r.id, priced });
+    }
+  }
+  if (!updates.length) return 0;
+
+  const stmt = db.prepare(`
+    UPDATE calls
+    SET cost_usd = ?, cache_saved_usd = ?, unpriced = 0, pricing_date = ?, rate_summary = ?, sync_rev = ?
+    WHERE id = ? AND unpriced = 1
+  `);
+
+  let changed = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const nextRev = getDataRev(db) + 1;
+    for (const u of updates) {
+      const info = stmt.run(
+        u.priced.costUsd,
+        u.priced.cacheSavedUsd,
+        u.priced.pricingDate,
+        u.priced.rateSummary,
+        nextRev,
+        u.id
+      );
+      changed += Number(info?.changes || 0);
+    }
+    if (changed > 0) bumpDataRev(db);
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
+  return changed;
 }
 
 export function decomposeModelCost(model, { inputUncached = 0, cacheRead = 0, cacheWrite = 0, outputVisible = 0, reasoning = 0, totalCostUsd = 0 }) {

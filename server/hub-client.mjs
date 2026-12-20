@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
@@ -298,7 +299,10 @@ export async function syncWithHub(db, cfg, { forceFull = false } = {}) {
     const latestPricing = db
       .prepare('SELECT effective_date, models_count, prices_json FROM pricing_snapshots ORDER BY effective_date DESC LIMIT 1')
       .get();
-    const lastPushedPricingDate = getMeta(db, 'hub_pushed_pricing_date', '');
+    const latestPricingKey = latestPricing
+      ? `${latestPricing.effective_date}:${crypto.createHash('sha256').update(String(latestPricing.prices_json || '')).digest('hex').slice(0, 16)}`
+      : '';
+    const lastPushedPricingKey = getMeta(db, 'hub_pushed_pricing_date', '');
     let sentPricing = false;
 
     // 1. Push ONLY this device's own calls using composite keyset cursor (sync_rev, id) capped at 500 rows/batch!
@@ -331,7 +335,7 @@ export async function syncWithHub(db, cfg, { forceFull = false } = {}) {
           session_title: shareTitles ? r.session_title : 'Private Session',
         })),
       };
-      if (!sentPricing && latestPricing && latestPricing.effective_date !== lastPushedPricingDate) {
+      if (!sentPricing && latestPricing && latestPricingKey !== lastPushedPricingKey) {
         body.pricingDate = latestPricing.effective_date;
         body.pricingEncoded = latestPricing.prices_json;
         body.pricingModelsCount = latestPricing.models_count;
@@ -351,7 +355,7 @@ export async function syncWithHub(db, cfg, { forceFull = false } = {}) {
     // Heartbeat + pricing sync even if 0 local rows changed
     if (pushedCalls === 0) {
       const heartbeat = { shareTitles, calls: [] };
-      if (latestPricing && latestPricing.effective_date !== lastPushedPricingDate) {
+      if (latestPricing && latestPricingKey !== lastPushedPricingKey) {
         heartbeat.pricingDate = latestPricing.effective_date;
         heartbeat.pricingEncoded = latestPricing.prices_json;
         heartbeat.pricingModelsCount = latestPricing.models_count;
@@ -361,7 +365,7 @@ export async function syncWithHub(db, cfg, { forceFull = false } = {}) {
     }
 
     if (sentPricing && latestPricing) {
-      setMeta(db, 'hub_pushed_pricing_date', latestPricing.effective_date);
+      setMeta(db, 'hub_pushed_pricing_date', latestPricingKey);
     }
     if (overrideTitlesOnce) {
       setMeta(db, 'hub_override_titles_once', '0');

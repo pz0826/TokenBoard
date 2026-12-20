@@ -48,6 +48,10 @@ BUILTIN_PRICES = {
     "gemini-4-neon": {"input": 3e-6, "output": 15e-6, "cacheRead": 0.15e-6, "cacheWrite": 0.0, "cacheWriteExplicit": False},
     "gemini-4-argon": {"input": 2e-6, "output": 10e-6, "cacheRead": 0.1e-6, "cacheWrite": 0.0, "cacheWriteExplicit": False},
     "gemini-4-hydrogen": {"input": 0.5e-6, "output": 3e-6, "cacheRead": 0.025e-6, "cacheWrite": 0.0, "cacheWriteExplicit": False},
+    "gemini-4-helium": {
+        "input": 1.5e-6, "output": 7.5e-6, "cacheRead": 0.075e-6, "cacheWrite": 0.0, "cacheWriteExplicit": False,
+        "priorityMultiplier": 1.8, "flexMultiplier": 0.5,
+    },
     "gemini-3.1-pro-preview": {
         "input": 2e-6, "output": 12e-6, "cacheRead": 0.2e-6, "cacheWrite": 0.0, "cacheWriteExplicit": False,
         "tier": {"threshold": 200000, "input": 4e-6, "output": 18e-6, "cacheRead": 0.4e-6, "cacheWrite": 0.0},
@@ -178,10 +182,56 @@ def lookup_price(model, price_map):
     return None, None
 
 
+def _unpriced_rate_summary(service_tier):
+    if service_tier in ("priority", "fast"):
+        return "unpriced · Fast"
+    if service_tier == "ultrafast":
+        return "unpriced · Ultrafast"
+    if service_tier == "flex":
+        return "unpriced · Flex"
+    return "unpriced"
+
+
+def _service_tier_from_unpriced_summary(summary):
+    s = str(summary or "")
+    if "Ultrafast" in s:
+        return "ultrafast"
+    if "Fast" in s:
+        return "priority"
+    if "Flex" in s:
+        return "flex"
+    return "standard"
+
+
+def _decode_and_sanitize_catalog(raw_str):
+    if not isinstance(raw_str, str) or not raw_str:
+        return None
+    if raw_str.startswith("gz:"):
+        decoded = gzip.decompress(base64.b64decode(raw_str[3:])).decode("utf-8")
+        raw_cat = json.loads(decoded)
+    else:
+        raw_cat = json.loads(raw_str)
+    if not isinstance(raw_cat, dict):
+        return None
+    clean = {}
+    for k, v in raw_cat.items():
+        if not isinstance(k, str) or not isinstance(v, dict):
+            continue
+        try:
+            inp = float(v.get("input"))
+            out = float(v.get("output"))
+            if not (inp >= 0.0 and out >= 0.0) or (inp == 0.0 and out == 0.0):
+                continue
+        except (TypeError, ValueError):
+            continue
+        clean[k] = v
+    return clean
+
+
 def calculate_call_cost(raw_model, in_uncached, cache_read, cache_write, out_vis, reasoning, service_tier, price_map, effective_date):
     model = normalize_model_name(raw_model)
     _, rate = lookup_price(model, price_map)
-    if not rate:
+    if not rate or not isinstance(rate, dict):
         return {
             "model": model,
             "vendor": infer_vendor(model),
@@ -189,12 +239,27 @@ def calculate_call_cost(raw_model, in_uncached, cache_read, cache_write, out_vis
             "cache_saved_usd": 0.0,
             "unpriced": 1,
             "pricing_date": effective_date or local_date_str(int(time.time() * 1000)),
-            "rate_summary": "unpriced",
+            "rate_summary": _unpriced_rate_summary(service_tier),
         }
 
     prompt_total = in_uncached + cache_read + cache_write
-    tier = rate.get("tier")
-    use_tier = bool(tier and prompt_total > tier.get("threshold", 0))
+    tier = rate.get("tier") if isinstance(rate.get("tier"), dict) else None
+    try:
+        base_in = float(rate.get("input"))
+        base_out = float(rate.get("output"))
+        base_cr = float(rate.get("cacheRead") or 0.0)
+        base_cw = float(rate.get("cacheWrite") or 0.0)
+    except (TypeError, ValueError):
+        return {
+            "model": model,
+            "vendor": infer_vendor(model),
+            "cost_usd": 0.0,
+            "cache_saved_usd": 0.0,
+            "unpriced": 1,
+            "pricing_date": effective_date or local_date_str(int(time.time() * 1000)),
+            "rate_summary": _unpriced_rate_summary(service_tier),
+        }
+    use_tier = bool(tier and prompt_total > float(tier.get("threshold") or 0))
     mult = 1.0
     tier_tag = ""
     if service_tier in ("priority", "fast"):
@@ -214,10 +279,11 @@ def calculate_call_cost(raw_model, in_uncached, cache_read, cache_write, out_vis
             tier_tag = f" · Flex {fm}x"
 
     src = tier if use_tier else rate
-    in_rate = float(src.get("input", rate.get("input", 0.0))) * mult
-    out_rate = float(src.get("output", rate.get("output", 0.0))) * mult
-    cr_rate = float(src.get("cacheRead", rate.get("cacheRead", 0.0))) * mult
-    cw_base = float(src.get("cacheWrite", rate.get("cacheWrite", 0.0))) if rate.get("cacheWriteExplicit") else float(src.get("input", rate.get("input", 0.0)))
+    in_rate = float(src.get("input") if src.get("input") is not None else base_in) * mult
+    out_rate = float(src.get("output") if src.get("output") is not None else base_out) * mult
+    cr_rate = float(src.get("cacheRead") if src.get("cacheRead") is not None else base_cr) * mult
+    cw_explicit = bool(rate.get("cacheWriteExplicit"))
+    cw_base = float(src.get("cacheWrite") if src.get("cacheWrite") is not None else base_cw) if cw_explicit else float(src.get("input") if src.get("input") is not None else base_in)
     cw_rate = cw_base * mult
 
     bill_out = out_vis + reasoning
@@ -567,12 +633,9 @@ class HubStore:
             if not row:
                 return
             try:
-                raw_str = row["prices_json"]
-                if isinstance(raw_str, str) and raw_str.startswith("gz:"):
-                    decoded = gzip.decompress(base64.b64decode(raw_str[3:])).decode("utf-8")
-                    catalog = json.loads(decoded)
-                else:
-                    catalog = json.loads(raw_str)
+                catalog = _decode_and_sanitize_catalog(row["prices_json"])
+                if not catalog:
+                    return
                 merged = dict(BUILTIN_PRICES)
                 merged.update(catalog)
                 self.price_map = merged
@@ -582,6 +645,14 @@ class HubStore:
 
     def save_pricing_snapshot(self, effective_date, encoded_prices_json, models_count=0, source="hub-pushed"):
         if not effective_date or not encoded_prices_json:
+            return
+        try:
+            validated = _decode_and_sanitize_catalog(encoded_prices_json)
+            if not validated:
+                sys.stderr.write("[hub] ignoring malformed or empty pricing snapshot\n")
+                return
+        except Exception as exc:
+            sys.stderr.write(f"[hub] ignoring invalid pricing snapshot: {exc}\n")
             return
         with self.lock:
             now_ms = int(time.time() * 1000)
@@ -595,10 +666,87 @@ class HubStore:
                   models_count = excluded.models_count,
                   prices_json = excluded.prices_json
                 """,
-                (effective_date, now_ms, source, int(models_count), encoded_prices_json),
+                (effective_date, now_ms, source, max(int(models_count), len(validated)), encoded_prices_json),
             )
             self.conn.commit()
             self._load_pricing_from_db()
+            self.backfill_unpriced_calls()
+
+    def backfill_unpriced_calls(self):
+        """Re-price ONLY this Hub host's own previously unpriced (`unpriced = 1`) calls whose model now
+        resolves to a valid rate (remote clients authoritatively backfill & push their own calls).
+        Bumps hub_seq per updated row so peers automatically pull the backfilled costs.
+        Strictly preserves already-priced (`unpriced = 0`) historical rows."""
+        if not self.self_device_id:
+            return 0
+        with self.lock:
+            rows = self.conn.execute(
+                """
+                SELECT id, raw_model, model, rate_summary, input_uncached, cache_read, cache_write, output_visible, reasoning
+                FROM calls
+                WHERE unpriced = 1 AND model != 'unknown' AND device_id = ?
+                """,
+                (self.self_device_id,),
+            ).fetchall()
+            if not rows:
+                return 0
+            updates = []
+            for r in rows:
+                priced = calculate_call_cost(
+                    r["raw_model"] or r["model"],
+                    int(r["input_uncached"] or 0),
+                    int(r["cache_read"] or 0),
+                    int(r["cache_write"] or 0),
+                    int(r["output_visible"] or 0),
+                    int(r["reasoning"] or 0),
+                    _service_tier_from_unpriced_summary(r["rate_summary"]),
+                    self.price_map,
+                    self.pricing_date,
+                )
+                if priced["unpriced"] == 0:
+                    updates.append((r["id"], priced))
+            if not updates:
+                return 0
+
+            cur = self.conn.cursor()
+            changed = 0
+            try:
+                cur.execute("BEGIN IMMEDIATE")
+                cur_seq = self._get_hub_seq_unlocked()
+                for cid, priced in updates:
+                    cur_seq += 1
+                    cur.execute(
+                        """
+                        UPDATE calls
+                        SET cost_usd = ?, cache_saved_usd = ?, unpriced = 0,
+                            pricing_date = ?, rate_summary = ?, hub_seq = ?
+                        WHERE id = ? AND unpriced = 1
+                        """,
+                        (
+                            priced["cost_usd"],
+                            priced["cache_saved_usd"],
+                            priced["pricing_date"],
+                            priced["rate_summary"],
+                            cur_seq,
+                            cid,
+                        ),
+                    )
+                    if cur.rowcount > 0:
+                        changed += 1
+                    else:
+                        cur_seq -= 1
+                if changed > 0:
+                    self._set_meta_unlocked("hub_seq", str(cur_seq))
+                self.conn.commit()
+            except Exception:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                raise
+            if changed > 0:
+                sys.stderr.write(f"[hub] backfilled pricing for {changed} previously unpriced call(s)\n")
+            return changed
 
     # ---------- Auth, Invites, Join & Revocation ----------
 
@@ -834,11 +982,11 @@ class HubStore:
             if did == self.self_device_id and new_status == "revoked":
                 return {"ok": False, "error": "Cannot revoke the Hub host's own device"}
 
-            seq = self._get_hub_seq_unlocked()
             purged = 0
             cur = self.conn.cursor()
             try:
-                cur.execute("BEGIN")
+                cur.execute("BEGIN IMMEDIATE")
+                seq = self._get_hub_seq_unlocked()
                 # Keep token_hash intact so revoked clients receive deterministic 401 device_revoked!
                 cur.execute(
                     "UPDATE devices SET status = ?, revoked_at = ? WHERE device_id = ?",
@@ -873,13 +1021,13 @@ class HubStore:
         did = str(device_id or "").strip()
         dname = str(device_name or did).strip()[:64]
         with self.lock:
-            seq = self._get_hub_seq_unlocked()
             accepted = 0
             rejected = 0
             changed = 0
             cur = self.conn.cursor()
             try:
-                cur.execute("BEGIN")
+                cur.execute("BEGIN IMMEDIATE")
+                seq = self._get_hub_seq_unlocked()
                 prev_dev = cur.execute("SELECT share_titles FROM devices WHERE device_id = ?", (did,)).fetchone() if did else None
                 for c in calls:
                     cid = str(c["id"])
@@ -1922,6 +2070,12 @@ def main():
         return
 
     # Default: run HTTP server
+    # Backfill any previously unpriced Hub-host calls once on daemon startup (never during CLI subcommands)
+    try:
+        store.backfill_unpriced_calls()
+    except Exception as exc:
+        sys.stderr.write(f"[hub] startup backfill error: {exc}\n")
+
     bind_host = cfg.get("bindHost", "127.0.0.1")
     port = int(cfg.get("port", 4850))
     admin_token = str(cfg.get("adminToken") or "").strip()

@@ -16,7 +16,7 @@ import {
   updateRenamedSessionTitles,
   getDataRev,
 } from '../server/db.mjs';
-import { convertLocalCacheCatalog } from '../server/pricing.mjs';
+import { convertLocalCacheCatalog, parseLitellmCatalog, backfillUnpricedCalls, ensurePricingLoaded, encodePricesJson } from '../server/pricing.mjs';
 import { parseSingleCodexFile, parseLocalCodex, extractProjectFromCwd } from '../server/parsers/codex.mjs';
 import { projectFromUriString } from '../server/parsers/antigravity.mjs';
 import { runRemoteCollector, runSync } from '../server/sync.mjs';
@@ -409,6 +409,87 @@ try {
   assert.equal(logParsed.planLabel, 'Plus');
   assert.equal(logParsed.windows[0].label, 'Weekly');
   pass('6a. Codex live RPC (camelCase + rateLimitsByLimitId) and local-logs quota normalization verified');
+
+  // 7. LiteLLM alias_of pointer resolution + cycle guard + unpriced backfill (never rewriting locked priced rows)
+  const aliasCatalog = parseLitellmCatalog({
+    'gemini/gemini-4-helium': { alias_of: 'gemini/gemini-helium' },
+    'gemini/gemini-helium': {
+      input_cost_per_token: 1.5e-6,
+      cache_read_input_token_cost: 7.5e-8,
+      output_cost_per_token: 7.5e-6,
+      input_cost_per_token_priority: 2.7e-6,
+      input_cost_per_token_flex: 7.5e-7,
+    },
+    'custom/two-hop-alias': { alias_of: 'gemini/gemini-4-helium' },
+    'custom/cycle-a': { alias_of: 'custom/cycle-b' },
+    'custom/cycle-b': { alias_of: 'custom/cycle-a' },
+  });
+  assert.equal(aliasCatalog['gemini-4-helium'].input, 1.5e-6);
+  assert.equal(aliasCatalog['gemini-4-helium'].cacheRead, 7.5e-8);
+  assert.equal(aliasCatalog['gemini-4-helium'].output, 7.5e-6);
+  assert.equal(aliasCatalog['gemini-4-helium'].priorityMultiplier, 1.8);
+  assert.equal(aliasCatalog['gemini-4-helium'].flexMultiplier, 0.5);
+  assert.equal(aliasCatalog['custom/two-hop-alias'].input, 1.5e-6);
+  assert.equal(aliasCatalog['custom/cycle-a'], undefined);
+
+  const db3 = openDatabase(path.join(tmpDir, 'backfill.sqlite'));
+  db3.prepare(
+    'INSERT INTO pricing_snapshots (effective_date, fetched_at, source, models_count, prices_json) VALUES (?, ?, ?, ?, ?)'
+  ).run('2026-12-21', Date.now(), 'litellm-live', Object.keys(aliasCatalog).length, encodePricesJson(aliasCatalog));
+  await ensurePricingLoaded(false, db3);
+  upsertCalls(db3, [
+    {
+      ...baseRow,
+      id: 'antigravity:dev_bf:s1:1',
+      device: 'MyMac',
+      device_id: 'dev_bf',
+      tool: 'antigravity',
+      model: 'gemini-4-helium',
+      raw_model: 'gemini-4-helium',
+      vendor: 'Google',
+      session_id: 'dev_bf:antigravity:s1',
+      input_uncached: 1_000_000,
+      cache_read: 2_000_000,
+      cache_write: 0,
+      output_visible: 100_000,
+      reasoning: 0,
+      cost_usd: 0,
+      cache_saved_usd: 0,
+      unpriced: true,
+      rate_summary: 'unpriced',
+    },
+    {
+      ...baseRow,
+      id: 'antigravity:dev_bf:s1:2',
+      device: 'MyMac',
+      device_id: 'dev_bf',
+      tool: 'antigravity',
+      model: 'gemini-4-helium',
+      raw_model: 'gemini-4-helium',
+      vendor: 'Google',
+      session_id: 'dev_bf:antigravity:s1',
+      input_uncached: 1_000_000,
+      cache_read: 0,
+      cache_write: 0,
+      output_visible: 0,
+      reasoning: 0,
+      cost_usd: 9.99,
+      cache_saved_usd: 0,
+      unpriced: false,
+      rate_summary: 'locked-old-rate',
+    },
+  ]);
+  const bfCount = backfillUnpricedCalls(db3, { deviceId: 'dev_bf' });
+  assert.equal(bfCount, 1);
+  const bfRow1 = db3.prepare('SELECT cost_usd, unpriced, rate_summary FROM calls WHERE id = ?').get('antigravity:dev_bf:s1:1');
+  const bfRow2 = db3.prepare('SELECT cost_usd, unpriced, rate_summary FROM calls WHERE id = ?').get('antigravity:dev_bf:s1:2');
+  // 1M * $1.50 + 2M * $0.075 + 0.1M * $7.50 = $1.50 + $0.15 + $0.75 = $2.40
+  assert.ok(Math.abs(bfRow1.cost_usd - 2.4) < 1e-6, `Expected $2.40, got ${bfRow1.cost_usd}`);
+  assert.equal(bfRow1.unpriced, 0);
+  assert.equal(bfRow2.cost_usd, 9.99);
+  assert.equal(bfRow2.rate_summary, 'locked-old-rate');
+  db3.close();
+  pass('7a. LiteLLM alias_of resolution, cycle safety, and unpriced backfill preserving locked costs verified');
 
   db.close();
   db2.close();

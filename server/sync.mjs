@@ -17,7 +17,7 @@ import {
 import { detectOsLabel, loadConfig } from './config.mjs';
 import { syncWithHub } from './hub-client.mjs';
 import { refreshQuotaSnapshot } from './quota.mjs';
-import { ensurePricingLoaded, normalizeModelName, inferVendor, calculateCallCost } from './pricing.mjs';
+import { backfillUnpricedCalls, ensurePricingLoaded, normalizeModelName, inferVendor, calculateCallCost } from './pricing.mjs';
 import { parseLocalAntigravity } from './parsers/antigravity.mjs';
 import { parseLocalCodex } from './parsers/codex.mjs';
 import { parseLocalDsh } from './parsers/dsh.mjs';
@@ -377,6 +377,23 @@ async function executeSyncPass({
         } catch (err) {
           status.devices[remote.deviceName] = { ok: false, source: 'ssh', error: err.message };
         }
+      }
+    }
+
+    // 2.5 Backfill any previously unpriced local calls if fresh pricing now covers them
+    if (!skipLocal) {
+      const hasUnpriced = db
+        .prepare(
+          cfg.hub.enabled
+            ? "SELECT 1 FROM calls WHERE unpriced = 1 AND model != 'unknown' AND (device_id = ? OR device_id = '') LIMIT 1"
+            : "SELECT 1 FROM calls WHERE unpriced = 1 AND model != 'unknown' LIMIT 1"
+        )
+        .get(...(cfg.hub.enabled ? [localDeviceId] : []));
+      if (hasUnpriced) {
+        await ensurePricingOnce();
+        status.totalChangedRows += backfillUnpricedCalls(db, {
+          deviceId: cfg.hub.enabled ? localDeviceId : '',
+        });
       }
     }
 

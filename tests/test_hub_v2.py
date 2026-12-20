@@ -261,7 +261,72 @@ try:
     )
     print("  ✓ 8. Hub runtime rename-self updates DB, persists hub_config.json, guards 409 & broadcasts rename event")
 
-    print("\nALL 8 HUB V2 SECURITY & PROTOCOL TESTS PASSED!\n")
+    # 9. Hub save_pricing_snapshot backfills unpriced=1 calls, bumps hub_seq, and preserves locked unpriced=0 rows
+    st, pre_bf_pull = req("/api/cluster/pull?after_seq=0", auth=tok_c)
+    seq_pre_bf = pre_bf_pull["nextSeq"]
+    store.upsert_calls(store.self_device_id, store.self_device_name, [
+        {
+            "id": f"antigravity:{store.self_device_id}:unp1:1",
+            "device": store.self_device_name,
+            "device_id": store.self_device_id,
+            "tool": "antigravity",
+            "model": "future-model-x",
+            "raw_model": "future-model-x",
+            "vendor": "Other",
+            "project": "hub-proj",
+            "session_id": f"{store.self_device_id}:antigravity:unp1",
+            "session_title": "Future Model Session",
+            "ts_ms": 1797200001000,
+            "date_local": "2026-12-20",
+            "hour_local": "2026-12-20 10:00",
+            "input_uncached": 1000000,
+            "cache_read": 0,
+            "cache_write": 0,
+            "output_visible": 100000,
+            "reasoning": 0,
+            "cost_usd": 0.0,
+            "cache_saved_usd": 0.0,
+            "unpriced": True,
+            "pricing_date": "2026-12-20",
+            "rate_summary": "unpriced",
+        },
+        {
+            "id": f"antigravity:{store.self_device_id}:unp1:2",
+            "device": store.self_device_name,
+            "device_id": store.self_device_id,
+            "tool": "antigravity",
+            "model": "future-model-x",
+            "raw_model": "future-model-x",
+            "vendor": "Other",
+            "project": "hub-proj",
+            "session_id": f"{store.self_device_id}:antigravity:unp1",
+            "session_title": "Future Model Session",
+            "ts_ms": 1797200002000,
+            "date_local": "2026-12-20",
+            "hour_local": "2026-12-20 10:00",
+            "input_uncached": 1000000,
+            "cache_read": 0,
+            "cache_write": 0,
+            "output_visible": 0,
+            "reasoning": 0,
+            "cost_usd": 7.77,
+            "cache_saved_usd": 0.0,
+            "unpriced": False,
+            "pricing_date": "2026-12-20",
+            "rate_summary": "locked-rate",
+        },
+    ], share_titles=True)
+    new_cat = json.dumps({"future-model-x": {"input": 2e-6, "output": 10e-6, "cacheRead": 0.1e-6, "cacheWrite": 0.0, "cacheWriteExplicit": False}})
+    store.save_pricing_snapshot("2026-12-21", new_cat, models_count=1, source="test-push")
+    st, post_bf_pull = req(f"/api/cluster/pull?after_seq={seq_pre_bf}", auth=tok_c)
+    by_id = {r["id"]: r for r in post_bf_pull["rows"]}
+    r_bf = by_id[f"antigravity:{store.self_device_id}:unp1:1"]
+    r_locked = by_id[f"antigravity:{store.self_device_id}:unp1:2"]
+    assert r_bf["unpriced"] == 0 and abs(r_bf["cost_usd"] - 3.0) < 1e-6, f"Expected backfilled $3.00, got {r_bf}"
+    assert r_locked["unpriced"] == 0 and abs(r_locked["cost_usd"] - 7.77) < 1e-6 and r_locked["rate_summary"] == "locked-rate"
+    print("  ✓ 9. Hub save_pricing_snapshot backfills unpriced=1 calls, bumps hub_seq, and preserves locked costs")
+
+    print("\nALL 9 HUB V2 SECURITY & PROTOCOL TESTS PASSED!\n")
 finally:
     server.shutdown()
     store.close()
